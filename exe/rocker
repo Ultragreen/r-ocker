@@ -1,0 +1,11 @@
+# ─────────────────────────────────────────────                                                                                                       
+#  Point d'entrée                                                                                                                                     
+# ─────────────────────────────────────────────                                                                                                       
+require "json"
+require "fileutils"
+
+require 'r-ocker'
+
+Rocker::CLI.start(ARGV)
+
+
