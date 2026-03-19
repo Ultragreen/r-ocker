@@ -1,8 +1,8 @@
 module Rocker
   module Implementations
   class NetworkManager
-    # Sous-réseau dédié aux containers
-    # Chaque container reçoit une IP dans 10.200.0.0/24
+    # Containers dedicated subnets
+    # IP in 10.200.0.0/24 for each container
     BRIDGE_NAME    = "br-containers"
     BRIDGE_IP      = "10.200.0.1"
     SUBNET         = "10.200.0.0/24"
@@ -10,14 +10,14 @@ module Rocker
     
     def initialize(id)
       @id         = id[0..7]
-      @veth_host  = "veth_h_#{@id}"  # interface côté hôte
-      @veth_guest = "veth_g_#{@id}"  # interface côté container
+      @veth_host  = "veth_h_#{@id}"  # Host interface
+      @veth_guest = "veth_g_#{@id}"  # Container interface
       @container_ip = assign_ip
     end
     
     # ─────────────────────────────────────────────
-    #  Setup réseau complet
-    #  Appelé APRÈS le spawn (on a besoin du PID)
+    #  Full network Setup
+    #  call after process spawn
     # ─────────────────────────────────────────────
     def setup(pid)
       @pid = pid
@@ -39,12 +39,12 @@ module Rocker
     private
     
     # ─────────────────────────────────────────────
-    #  Bridge Linux partagé entre tous les containers
+    #  Bridge Linux shared against all containers
     #
-    #  hôte
+    #  host
     #  └── br-containers (10.200.0.1)
-    #      ├── veth_h_abc123  ←→  veth_g_abc123 (dans ns container A)
-    #      └── veth_h_def456  ←→  veth_g_def456 (dans ns container B)
+    #      ├── veth_h_abc123  ←→  veth_g_abc123 (in ns container A)
+    #      └── veth_h_def456  ←→  veth_g_def456 (in ns container B)
     # ─────────────────────────────────────────────
     def ensure_bridge
       unless bridge_exists?
@@ -55,10 +55,10 @@ module Rocker
     end
     
     # ─────────────────────────────────────────────
-    #  Paire veth (virtual ethernet)
+    #  veth pair (virtual ethernet)
     #
-    #  Une paire veth = tuyau réseau entre 2 namespaces
-    #  Tout ce qui entre dans veth_host sort de veth_guest
+    #  Network pipe againts 2 namespaces
+    #  input veth_host to veth_guest
     # ─────────────────────────────────────────────
     def create_veth_pair
       run_cmd "ip link add #{@veth_host} type veth peer name #{@veth_guest}"
@@ -70,51 +70,50 @@ module Rocker
     end
     
     # ─────────────────────────────────────────────
-    #  Déplacer l'interface guest dans le namespace
-    #  réseau du container (identifié par son PID)
+    #  Move guest interface in the namesapce namespace
+    #  Container Network ( identified by its PID)
     # ─────────────────────────────────────────────
     def move_veth_to_container_ns
       run_cmd "ip link set #{@veth_guest} netns #{@pid}"
     end
     
     # ─────────────────────────────────────────────
-    #  Configurer le réseau DANS le container
-    #  via nsenter (on entre dans son namespace réseau)
+    #  Network config in container
+    #  via nsenter 
     # ─────────────────────────────────────────────
     def configure_container_network
       ns_cmd = "nsenter --target #{@pid} --net --"
       
-      # Renommer l'interface en eth0 (plus standard)
+      # Renaming : interface => eth0 (standard)
       run_cmd "#{ns_cmd} ip link set #{@veth_guest} name eth0"
       
-      # Assigner l'IP
+      # Assign IP
       run_cmd "#{ns_cmd} ip addr add #{@container_ip}/24 dev eth0"
       
-      # Activer l'interface
+      # Activate interface
       run_cmd "#{ns_cmd} ip link set eth0 up"
       run_cmd "#{ns_cmd} ip link set lo up"
       
-      # Route par défaut vers le bridge (gateway)
+      # Default route to bridge (gateway)
       run_cmd "#{ns_cmd} ip route add default via #{BRIDGE_IP}"
     end
     
     # ─────────────────────────────────────────────
-    #  NAT via iptables pour accès internet
+    #  NAT via iptables for internet access
     #
     #  Container → bridge → iptables MASQUERADE → internet
     # ─────────────────────────────────────────────
     def setup_nat
-      # Activer le forwarding IP sur l'hôte
+      # Host IP forwarding IP
       File.write("/proc/sys/net/ipv4/ip_forward", "1")
       
-      # MASQUERADE : remplace l'IP source container par l'IP hôte
+      # MASQUERADE 
       run_cmd(
         "iptables -t nat -A POSTROUTING " \
         "-s #{SUBNET} ! -o #{BRIDGE_NAME} " \
         "-j MASQUERADE 2>/dev/null || true"
       )
       
-      # Autoriser le forwarding depuis le bridge
       run_cmd(
         "iptables -A FORWARD " \
         "-i #{BRIDGE_NAME} -j ACCEPT 2>/dev/null || true"
@@ -139,7 +138,6 @@ module Rocker
     end
     
     def cleanup_bridge_if_empty
-      # Supprimer le bridge seulement s'il n'a plus d'interfaces
       slaves = `ls /sys/class/net/#{BRIDGE_NAME}/brif 2>/dev/null`.split
       if slaves.empty?
         system("ip link set #{BRIDGE_NAME} down 2>/dev/null")
@@ -148,12 +146,11 @@ module Rocker
     end
     
     # ─────────────────────────────────────────────
-    #  Assignation d'IP simple
+    #  IP simple Assignation
     #  10.200.0.2 → 10.200.0.254
-    #  Basé sur un hash de l'ID du container
+    #  Based on hash container id
     # ─────────────────────────────────────────────
     def assign_ip
-      # Hash déterministe de l'ID → octet entre 2 et 254
       octet = (@id.bytes.sum % 253) + 2
       "#{CONTAINER_BASE}.#{octet}"
     end

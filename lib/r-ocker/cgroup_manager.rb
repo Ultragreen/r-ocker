@@ -11,7 +11,7 @@ module Rocker
     end
     
     # ─────────────────────────────────────────────
-    #  Création du cgroup et application des limites
+    #  full setup
     # ─────────────────────────────────────────────
     def setup
       create_cgroup
@@ -21,15 +21,15 @@ module Rocker
     end
     
     # ─────────────────────────────────────────────
-    #  Ajouter un PID au cgroup
-    #  Doit être appelé APRÈS spawn du container
+    #  Add process ID to  cgroup
+    #  after spawn of process
     # ─────────────────────────────────────────────
     def add_process(pid)
       write_cgroup("cgroup.procs", pid.to_s)
     end
     
     # ─────────────────────────────────────────────
-    #  Statistiques courantes
+    #  Current statistics
     # ─────────────────────────────────────────────
     def stats
       {
@@ -42,12 +42,10 @@ module Rocker
     end
     
     # ─────────────────────────────────────────────
-    #  Nettoyage du cgroup
+    #  Cgroup cleanup
     # ─────────────────────────────────────────────
     def cleanup
       return unless Dir.exist?(@cgroup_path)
-      
-      # Déplacer les processus restants vers le cgroup root
       procs = read_cgroup("cgroup.procs").split("\n")
       procs.each do |pid|
         File.write(
@@ -56,7 +54,7 @@ module Rocker
         ) rescue nil
       end
       
-      # Supprimer le cgroup (doit être vide)
+      # remove cgroup (must be empty)
       Dir.rmdir(@cgroup_path)
     rescue => e
       puts "  [cgroup] Cleanup: #{e.message}".yellow
@@ -65,22 +63,19 @@ module Rocker
     private
 
     # ─────────────────────────────────────────────
-    #  Créer le répertoire cgroup
-    #  Sous cgroup v2, mkdir suffit à créer un cgroup
+    #  Create cgroup folder
+    #  Sub-cgroup v2, mkdir suffisant to create cgroup
     # ─────────────────────────────────────────────
     def create_cgroup
       FileUtils.mkdir_p(@cgroup_path)
-      
-      # Activer les contrôleurs nécessaires dans le cgroup parent
-      # "+memory +cpu +pids" dans cgroup.subtree_control du parent
       enable_controllers
     end
     
     # ─────────────────────────────────────────────
-    #  Active les contrôleurs cgroup v2
+    #  Activate cgroup v2 controller
     #
-    #  Cgroup v2 : les contrôleurs doivent être
-    #  explicitement activés dans chaque niveau
+    #  Cgroup v2 : Controllers musr be
+    #  explicitly activated in each level 
     # ─────────────────────────────────────────────
     def enable_controllers
       subtree_control = File.join(CGROUP_ROOT, "cgroup.subtree_control")
@@ -97,14 +92,14 @@ module Rocker
         File.write(subtree_control, controllers_to_enable.join(" "))
       end
     rescue => e
-      puts "  [cgroup] Activation contrôleurs: #{e.message}".yellow
+      puts "  [cgroup] Controller Activation : #{e.message}".yellow
     end
     
     # ─────────────────────────────────────────────
-    #  Limite mémoire
+    #  Memory Limit
     #
-    #  memory.max : limite stricte (OOM killer si dépassée)
-    #  memory.swap.max : désactiver le swap
+    #  memory.max : Strict limit (OOM killer)
+    #  memory.swap.max : deactivate swap
     # ─────────────────────────────────────────────
     def apply_memory_limit
       mem_bytes = @limits[:memory]
@@ -113,15 +108,15 @@ module Rocker
       write_cgroup("memory.max",      mem_bytes.to_s)
       write_cgroup("memory.swap.max", "0")  # pas de swap
       
-      # Optionnel : limite souple (notification avant OOM)
+      # Optional : lazy limite (notification before OOM)
       soft_limit = (mem_bytes * 0.8).to_i
       write_cgroup("memory.high", soft_limit.to_s)
     rescue => e
-      puts "  [cgroup] Limite mémoire: #{e.message}".yellow
+      puts "  [cgroup] Memory limit: #{e.message}".yellow
     end
 
     # ─────────────────────────────────────────────
-    #  Limite CPU
+    #  CPU limit
     #
     #  cpu.max format : "QUOTA PERIOD"
     #  Exemple : "50000 100000" = 50ms/100ms = 50% d'1 CPU
@@ -134,17 +129,17 @@ module Rocker
       cpu_ratio = @limits[:cpu]
       return unless cpu_ratio && cpu_ratio > 0
       
-      period = 100_000  # 100ms en microsecondes
+      period = 100_000  # 100ms in microseconds
       quota  = (period * cpu_ratio).to_i
       
       write_cgroup("cpu.max", "#{quota} #{period}")
     rescue => e
-      puts "  [cgroup] Limite CPU: #{e.message}".yellow
+      puts "  [cgroup] CPU Limit : #{e.message}".yellow
     end
     
     # ─────────────────────────────────────────────
-    #  Limite nombre de processus/threads
-    #  Protège contre les fork bombs
+    #  Limit of processus/threads number
+    #  Protection against fork bombs
     # ─────────────────────────────────────────────
     def apply_pids_limit
       max_pids = @limits[:max_pids]

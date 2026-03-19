@@ -12,10 +12,10 @@ module Rocker
       @volumes    = volumes
       
       # OverlayFS : structure
-      # ├── lower/   → image de base (read-only)
-      # ├── upper/   → modifications du container (read-write)
-      # ├── work/    → répertoire de travail overlayfs (obligatoire)
-      # └── rootfs/  → point de montage final (merged)
+      # ├── lower/   → base image/layers (read-only)
+      # ├── upper/   → modifications for container (read-write)
+      # ├── work/    → working directory overlayfs (mandatory)
+      # └── rootfs/  → Final mount point (merged)
       @lower_dir  = File.join(@run_dir, "lower")
       @upper_dir  = File.join(@run_dir, "upper")
       @work_dir   = File.join(@run_dir, "work")
@@ -23,7 +23,7 @@ module Rocker
     end
     
   # ─────────────────────────────────────────────
-    #  Setup complet du filesystem
+    #  FS full Setup 
     # ─────────────────────────────────────────────
     def setup
       create_directories
@@ -34,7 +34,7 @@ module Rocker
     end
     
     # ─────────────────────────────────────────────
-    #  Nettoyage dans l'ordre inverse
+    #  reverse order cleanup
     # ─────────────────────────────────────────────
     def cleanup
       unmount_special_fs
@@ -45,28 +45,28 @@ module Rocker
     private
     
     # ─────────────────────────────────────────────
-    #  Création des répertoires nécessaires
+    #  Mandotory folders 
     # ─────────────────────────────────────────────
     def create_directories
       [@lower_dir, @upper_dir, @work_dir, @rootfs].each do |dir|
         FileUtils.mkdir_p(dir)
       end
       
-      # Répertoires obligatoires dans le rootfs upper
-      # (seront vides au départ, overlayfs les fusionnera avec lower)
+      # Mandatory folders in rootfs upper
+      # (empty at startup, merged by overlayfs with lower in runtime )
       %w[proc sys dev dev/pts tmp run].each do |dir|
         FileUtils.mkdir_p(File.join(@upper_dir, dir))
       end
     end
     
     # ─────────────────────────────────────────────
-    #  Montage OverlayFS
+    #  Mounting OverlayFS
     #
     #  overlay -t overlay \
     #    -o lowerdir=/images/alpine,  ← image RO
-    #       upperdir=/runs/ID/upper,  ← couche RW du container
-    #       workdir=/runs/ID/work     ← requis par overlayfs
-    #    /runs/ID/rootfs              ← vue fusionnée
+    #       upperdir=/runs/ID/upper,  ← Container Layer RW
+    #       workdir=/runs/ID/work     ← mandatory Working path for OverlayFS
+    #    /runs/ID/rootfs              ← merged view
     # ─────────────────────────────────────────────
     def setup_overlay
       cmd = [
@@ -77,7 +77,7 @@ module Rocker
         " #{@rootfs}"
       ].join("")
       
-      run_cmd!(cmd, "Montage OverlayFS échoué")
+      run_cmd!(cmd, "OverlayFS mount failed")
     end
     
     # ─────────────────────────────────────────────
@@ -104,19 +104,19 @@ module Rocker
         run_cmd!(cmd, "Montage #{type} échoué")
       end
       
-      # Créer les devices de base si devtmpfs indisponible
+      # devtmpfs workarround
       setup_basic_devices
     end
     
     # ─────────────────────────────────────────────
-    #  Devices de base dans /dev
-    #  Nécessaires si devtmpfs n'est pas disponible
+    #  Basic devices in /dev
+    #  devtmpfs workarround
     # ─────────────────────────────────────────────
     def setup_basic_devices
       dev_dir = File.join(@rootfs, "dev")
       
       devices = [
-        # nom        type  major  minor  perms
+        # name        type  major  minor  perms
         ["null",     "c",  1,     3,     "666"],
         ["zero",     "c",  1,     5,     "666"],
         ["random",   "c",  1,     8,     "444"],
@@ -133,7 +133,7 @@ module Rocker
         system("chmod #{perms} #{path} 2>/dev/null")
       end
       
-      # Liens symboliques standards
+      # standards symlinks
       symlinks = {
         "/proc/self/fd"   => File.join(dev_dir, "fd"),
         "/proc/self/fd/0" => File.join(dev_dir, "stdin"),
@@ -147,7 +147,7 @@ module Rocker
     end
     
     # ─────────────────────────────────────────────
-    #  Bind-mount des volumes
+    #  Bind-mount : volumes
     #  Ex: { host: "/data", container: "/mnt/data" }
     # ─────────────────────────────────────────────
     def setup_volumes
@@ -163,14 +163,14 @@ module Rocker
         FileUtils.mkdir_p(container_path)
         
         cmd = "mount --bind #{host_path} #{container_path}"
-        run_cmd!(cmd, "Bind mount #{host_path} échoué")
+        run_cmd!(cmd, "Bind mount #{host_path} failed")
         
-        puts "  [fs] Volume monté: #{host_path} → #{vol[:container]}"
+        puts "  [fs] Volume mounted: #{host_path} → #{vol[:container]}"
       end
     end
     
     # ─────────────────────────────────────────────
-    #  Fichiers de configuration du container
+    #  container config files
     # ─────────────────────────────────────────────
     def write_container_config
       # /etc/hostname
@@ -187,7 +187,7 @@ module Rocker
           "::1         localhost ip6-localhost ip6-loopback\n"
       ) 
       
-      # /etc/resolv.conf — utilise les DNS de Cloudflare/Google
+      # /etc/resolv.conf — Cloudflare/Google DNS
       File.write(
         File.join(@rootfs, "etc", "resolv.conf"),
         "nameserver 1.1.1.1\n" \
@@ -198,22 +198,22 @@ module Rocker
     end
     
     # ─────────────────────────────────────────────
-    #  Démontage dans l'ordre inverse du montage
+    #  Reverse unmount
     # ─────────────────────────────────────────────
     def unmount_special_fs
-      # Ordre inverse important !
+      # Reverse ordre mandatory !
       %w[dev/pts dev/shm proc sys tmp run].each do |mnt|
         path = File.join(@rootfs, mnt)
         system("umount -l #{path} 2>/dev/null")
       end
       
-      # Démonter les volumes bind
+      # bind / volumes
       @volumes.each do |vol|
         path = File.join(@rootfs, vol[:container])
         system("umount -l #{path} 2>/dev/null")
       end
       
-      # Démonter /dev en dernier
+      # /dev in last action
       system("umount -l #{File.join(@rootfs, "dev")} 2>/dev/null")
     end
     
@@ -222,7 +222,7 @@ module Rocker
     end
     
     def cleanup_run_dir
-      # On attend un peu que les processus libèrent les fds
+      # Wait for Fds processus releasing
       sleep(0.5)
       FileUtils.rm_rf(@run_dir)
     rescue => e
@@ -230,7 +230,7 @@ module Rocker
     end
     
     # ─────────────────────────────────────────────
-    #  Helper : exécuter une commande système
+    #  Helper 
     # ─────────────────────────────────────────────
     def run_cmd!(cmd, error_msg)
       unless system(cmd)

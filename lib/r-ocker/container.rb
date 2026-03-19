@@ -31,24 +31,24 @@ module Rocker
     end
     
     def run
-      log "Préparation du filesystem..."
+      log "Preparing filesystem..."
       @fs.setup
       
-      log "Configuration des cgroups..."
+      log "Cgroups : Configuration : ..."
       @cgroups.setup
       
-      log "Démarrage du container..."
+      log "Starting container..."
       @pid = spawn_container
       
-      log "Cgroup : ajout PID #{@pid}..."
+      log "Cgroup : add PID #{@pid}..."
       @cgroups.add_process(@pid)
       
       if @network
-        log "Configuration réseau..."
+        log "Network Configuration..."
         @net.setup(@pid)
       end
       update_container id: self.id, status: 'running', pid: @pid
-      log "Container prêt (PID #{@pid})\n"
+      log "Container ready (PID #{@pid})\n"
       puts  "─" * 50
       Process.wait(@pid)
       puts "─" * 50
@@ -108,7 +108,7 @@ module Rocker
     end
     
     def log(msg)
-      puts "  [container] #{msg}".colorize(:light_black) if @debug || msg.include?("prêt")
+      puts "  [container] #{msg}".colorize(:light_black) if @debug || msg.include?("ready")
     end
   end
 end
